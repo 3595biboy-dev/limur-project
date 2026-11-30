@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, UserCheck } from 'lucide-react';
-import { ProjectStage } from '../types/dashboard';
+import { ProjectStage, ViewMode, WorkStage } from '../types/dashboard';
 import {
   formatNumber,
   formatShortDate,
@@ -11,9 +11,16 @@ import {
 interface GanttChartProps {
   stages: ProjectStage[];
   currency: string;
+  mode?: ViewMode;
+  onUpdateWorkStage?: (
+    stageId: string,
+    workId: string,
+    patch: Partial<WorkStage>
+  ) => void;
 }
 
 type GanttScale = 'day' | 'week';
+type MobileViewMode = 'tasks' | 'gantt';
 
 function parseDateUTC(isoDate: string): number {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -28,12 +35,19 @@ function getTodayUTC(): number {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
+export const GanttChart: React.FC<GanttChartProps> = ({
+  stages,
+  currency,
+  mode = 'editor',
+  onUpdateWorkStage,
+}) => {
   const [scale, setScale] = useState<GanttScale>('week');
+  const [mobileView, setMobileView] = useState<MobileViewMode>('tasks');
   const [hoveredWorkId, setHoveredWorkId] = useState<string | null>(null);
 
+  const isEditor = mode === 'editor';
+
   const timeline = useMemo(() => {
-    // Collect all dates from workStages (or fallback to payment stage dates)
     const allStarts: number[] = [];
     const allEnds: number[] = [];
 
@@ -78,7 +92,6 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
       ? ((today - minStart) / totalSpan) * 100
       : null;
 
-    // Generate scale ticks for 'day' or 'week'
     const stepDays =
       scale === 'day'
         ? totalDays > 45
@@ -98,7 +111,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
         percent: pct,
       });
     }
-    // Always ensure final end tick in week mode if distant
+
     if (scale === 'week' && ticks[ticks.length - 1]?.percent < 92) {
       const dt = new Date(maxEndRaw);
       ticks.push({
@@ -114,7 +127,10 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
       const bounds = getStageDateBounds(stage);
       const paymentEndMs = parseDateUTC(bounds.endDate);
       const milestonePct = !Number.isNaN(paymentEndMs)
-        ? Math.min(100, Math.max(0, ((paymentEndMs + DAY_MS - minStart) / totalSpan) * 100))
+        ? Math.min(
+            100,
+            Math.max(0, ((paymentEndMs + DAY_MS - minStart) / totalSpan) * 100)
+          )
         : null;
 
       const workItems =
@@ -149,7 +165,6 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
             Math.round((clampedPlannedEnd - ps) / DAY_MS)
           );
 
-          // Actual dates overlay if specified
           let actualLeftPct: number | null = null;
           let actualWidthPct: number | null = null;
           if (ws.actualStart) {
@@ -262,18 +277,159 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
         </div>
       </div>
 
+      {/* Requirement 1: Mobile-only segmented toggle above the Gantt block (< 768px) */}
+      <div className="md:hidden no-print flex items-center justify-center p-1 bg-[#FAF8F5] border border-[#E6DFD5] rounded-xl mb-4">
+        <button
+          type="button"
+          onClick={() => setMobileView('tasks')}
+          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+            mobileView === 'tasks'
+              ? 'bg-[#1F1D1A] text-[#FAF8F5]'
+              : 'text-[#6B655D] hover:text-[#1F1D1A]'
+          }`}
+        >
+          Задачи и прогресс
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileView('gantt')}
+          className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+            mobileView === 'gantt'
+              ? 'bg-[#1F1D1A] text-[#FAF8F5]'
+              : 'text-[#6B655D] hover:text-[#1F1D1A]'
+          }`}
+        >
+          Шкала Ганта
+        </button>
+      </div>
+
+      {/* Requirement 2: Mobile "Задачи и прогресс" mode view */}
+      <div className="md:hidden">
+        {mobileView === 'tasks' && (
+          <div className="space-y-4">
+            {stages.map((stage) => {
+              const stagePct = getStageCompletionPercent(stage);
+
+              return (
+                <div
+                  key={stage.id}
+                  className="bg-[#FAF8F5] border border-[#E6DFD5] rounded-xl p-4 space-y-3 print-break-avoid"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-[#1F1D1A]">
+                        {stage.name}
+                      </h3>
+                      <p className="text-[11px] text-[#7A736A] tabular-nums mt-0.5">
+                        {formatNumber(stage.amount)} {currency} ·{' '}
+                        {stage.paid ? 'Оплачено' : 'Ожидается'} · {stagePct}%
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
+                        stage.paid
+                          ? 'bg-[#EEF3F0] text-[#4E735D]'
+                          : 'bg-[#FAF0EE] text-[#C46D5E]'
+                      }`}
+                    >
+                      {stage.paid ? 'Оплачено' : 'Ожидается'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5 pt-2 border-t border-[#E6DFD5]/80">
+                    {stage.workStages && stage.workStages.length > 0 ? (
+                      stage.workStages.map((ws) => (
+                        <div
+                          key={ws.id}
+                          className="bg-white border border-[#E6DFD5] rounded-lg p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#1F1D1A] leading-snug">
+                              {ws.title}
+                            </span>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-[#F3EFE9] text-[#6B655D] shrink-0">
+                              {ws.assignee}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between text-[11px] text-[#7A736A] tabular-nums">
+                            <span>
+                              {formatShortDate(ws.plannedStart)} –{' '}
+                              {formatShortDate(ws.plannedEnd)}
+                            </span>
+                            {ws.clientApproval && (
+                              <span className="text-[#8C6D46] font-medium inline-flex items-center gap-1">
+                                <UserCheck className="w-3 h-3 text-[#B8956A]" />
+                                <span>Согласование</span>
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5 pt-1">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="text-[#7A736A]">Прогресс</span>
+                              <span className="font-semibold text-[#1F1D1A] tabular-nums">
+                                {ws.progress}%
+                              </span>
+                            </div>
+                            {isEditor && onUpdateWorkStage ? (
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                step={5}
+                                value={ws.progress}
+                                onChange={(e) =>
+                                  onUpdateWorkStage(stage.id, ws.id, {
+                                    progress: Number(e.target.value),
+                                  })
+                                }
+                                aria-label={`Прогресс ${ws.title}`}
+                                className="w-full accent-[#B8956A] cursor-pointer"
+                              />
+                            ) : (
+                              <div className="h-1.5 w-full bg-[#E6DFD5]/70 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `${ws.progress}%`,
+                                    backgroundColor:
+                                      ws.progress === 100
+                                        ? '#4E735D'
+                                        : '#B8956A',
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-xs text-[#7A736A]">
+                        Нет рабочих задач в этом этапе.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Requirement 3: Gantt Chart View (always visible on desktop, or when mobileView === 'gantt' on mobile) */}
       {!timeline ? (
         <div className="py-10 text-center text-sm text-[#7A736A] border border-dashed border-[#E6DFD5] rounded-lg">
           <Calendar className="w-6 h-6 mx-auto mb-2 text-[#B8956A]" />
           Добавьте этапы с корректными датами для отображения диаграммы Ганта.
         </div>
       ) : (
-        <div className="overflow-x-auto pb-2">
+        <div className={`${mobileView === 'tasks' ? 'hidden md:block' : 'block'} overflow-x-auto pb-2`}>
           <div className={scale === 'day' ? 'min-w-[1040px]' : 'min-w-[720px]'}>
             {/* Timeline Axis Header */}
-            <div className="grid grid-cols-[260px_1fr] gap-4 pb-3 border-b border-[#E6DFD5]">
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#7A736A]">
-                Этап оплаты / Задача
+            <div className="grid grid-cols-[115px_1fr] md:grid-cols-[260px_1fr] gap-4 pb-3 border-b border-[#E6DFD5]">
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#7A736A] truncate">
+                Этап / Задача
               </div>
               <div className="relative h-5">
                 {timeline.ticks.map((tick, idx) => (
@@ -301,8 +457,8 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
               {timeline.groups.map(({ stage, completionPct, milestonePct, rows }) => (
                 <div key={stage.id} className="divide-y divide-[#E6DFD5]/50">
                   {/* Payment Stage Group Header */}
-                  <div className="grid grid-cols-[260px_1fr] gap-4 items-center py-2.5 px-2 bg-[#FAF8F5]">
-                    <div className="flex items-center gap-2 min-w-0">
+                  <div className="grid grid-cols-[115px_1fr] md:grid-cols-[260px_1fr] gap-4 items-center py-2.5 px-2 bg-[#FAF8F5]">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       {stage.paid ? (
                         <CheckCircle2 className="w-4 h-4 text-[#4E735D] shrink-0" />
                       ) : (
@@ -312,18 +468,8 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
                         <div className="text-xs font-bold text-[#1F1D1A] truncate">
                           {stage.name}
                         </div>
-                        <div className="text-[11px] text-[#7A736A] tabular-nums">
-                          {formatNumber(stage.amount)} {currency} ·{' '}
-                          <span
-                            className={
-                              stage.paid
-                                ? 'text-[#4E735D] font-medium'
-                                : 'text-[#C46D5E] font-medium'
-                            }
-                          >
-                            {stage.paid ? 'Оплачено' : 'Ожидается'}
-                          </span>{' '}
-                          · {completionPct}%
+                        <div className="text-[10px] md:text-[11px] text-[#7A736A] tabular-nums truncate">
+                          {formatNumber(stage.amount)} {currency} · {completionPct}%
                         </div>
                       </div>
                     </div>
@@ -375,31 +521,31 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
                           key={ws.id}
                           onMouseEnter={() => setHoveredWorkId(ws.id)}
                           onMouseLeave={() => setHoveredWorkId(null)}
-                          className="grid grid-cols-[260px_1fr] gap-4 items-center py-3 pl-4 pr-2 hover:bg-[#FAF8F5]/60 transition-colors"
+                          className="grid grid-cols-[115px_1fr] md:grid-cols-[260px_1fr] gap-4 items-center py-3 pl-2 md:pl-4 pr-2 hover:bg-[#FAF8F5]/60 transition-colors"
                         >
-                          {/* Work Stage Label */}
-                          <div className="min-w-0 pr-2 space-y-0.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
+                          {/* Work Stage Label: max 115px on mobile with truncated name + small % badge */}
+                          <div className="min-w-0 pr-1 space-y-0.5">
+                            <div className="flex items-center gap-1 min-w-0">
                               <span className="text-xs font-medium text-[#1F1D1A] truncate">
                                 {ws.title}
                               </span>
                               {ws.clientApproval && (
-                                <span
-                                  title="Согласование с заказчиком"
-                                  className="inline-flex shrink-0"
-                                >
-                                  <UserCheck className="w-3.5 h-3.5 text-[#B8956A]" />
+                                <span title="Согласование с заказчиком" className="inline-flex shrink-0">
+                                  <UserCheck className="w-3 h-3 text-[#B8956A]" />
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-[#7A736A] tabular-nums truncate">
-                              {ws.assignee} · {progressClamped}% · {durationDays} дн.
+                            <div className="flex items-center gap-1.5 text-[10px] md:text-[11px] text-[#7A736A] tabular-nums">
+                              <span className="truncate hidden md:inline">{ws.assignee}</span>
+                              <span className="font-semibold text-[#1F1D1A] bg-[#FAF8F5] border border-[#E6DFD5] px-1 rounded">
+                                {progressClamped}%
+                              </span>
+                              <span className="truncate hidden md:inline">· {durationDays} дн.</span>
                             </div>
                           </div>
 
                           {/* Timeline Track */}
                           <div className="relative h-8 bg-[#FAF8F5] border border-[#E6DFD5]/70 rounded-lg">
-                            {/* Grid ticks */}
                             {timeline.ticks.map((t, i) =>
                               i > 0 && i < timeline.ticks.length - 1 ? (
                                 <div
@@ -410,7 +556,6 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
                               ) : null
                             )}
 
-                            {/* Today marker */}
                             {timeline.todayPercent !== null && (
                               <div
                                 style={{ left: `${timeline.todayPercent}%` }}
@@ -418,7 +563,6 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
                               />
                             )}
 
-                            {/* Planned Span Container + Progress Fill */}
                             <div
                               style={{
                                 left: `${leftPct}%`,
@@ -446,7 +590,6 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
                               )}
                             </div>
 
-                            {/* Optional Actual Dates Thin Indicator Line */}
                             {actualLeftPct !== null &&
                               actualWidthPct !== null && (
                                 <div
@@ -471,13 +614,12 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
                                       ? `${Math.max(2, 100 - leftPct + 1)}%`
                                       : undefined,
                                 }}
-                                className="absolute top-1/2 -translate-y-1/2 text-[11px] font-medium text-[#4A453E] tabular-nums whitespace-nowrap"
+                                className="absolute top-1/2 -translate-y-1/2 text-[10px] md:text-[11px] font-medium text-[#4A453E] tabular-nums whitespace-nowrap"
                               >
                                 {dateLabel} ({progressClamped}%)
                               </span>
                             )}
 
-                            {/* Hover Tooltip */}
                             {isHovered && (
                               <div
                                 style={{
@@ -523,9 +665,8 @@ export const GanttChart: React.FC<GanttChartProps> = ({ stages, currency }) => {
               ))}
             </div>
 
-            {/* Bottom Today Label Row */}
             {timeline.todayPercent !== null && (
-              <div className="grid grid-cols-[260px_1fr] gap-4 pt-2">
+              <div className="grid grid-cols-[115px_1fr] md:grid-cols-[260px_1fr] gap-4 pt-2">
                 <div />
                 <div className="relative h-5">
                   <span

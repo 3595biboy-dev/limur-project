@@ -20,6 +20,7 @@ import {
   updateGist,
 } from './services/gistSync';
 import {
+  CashboxOperation,
   MultiProjectStore,
   ProjectDocument,
   ProjectRecord,
@@ -297,34 +298,31 @@ export default function App() {
 
   // Derived Financial KPIs for selected project
   const metrics = useMemo(() => {
-    const fin = getProjectFinancialSummary(selectedProject);
+    const summary = getProjectFinancialSummary(selectedProject);
     const closedPercent =
-      fin.totalIncome > 0
-        ? Math.round((fin.paidIncome / fin.totalIncome) * 100)
+      summary.totalIncome > 0
+        ? Math.round((summary.paidIncome / summary.totalIncome) * 100)
         : 0;
 
-    const totalTeamCost = selectedProject.team.reduce(
-      (sum, m) => sum + m.totalCost,
+    const totalTeamPlanned = selectedProject.team.reduce(
+      (sum, m) => sum + m.plannedAmount,
+      0
+    );
+    const totalTeamDueNow = selectedProject.team.reduce(
+      (sum, m) => sum + m.dueNowAmount,
       0
     );
     const paidTeamAmount = selectedProject.team.reduce(
       (sum, m) => sum + m.paidAmount,
       0
     );
-    const remainingTeamPay = Math.max(0, totalTeamCost - paidTeamAmount);
 
     return {
-      totalBudget: fin.totalIncome,
-      paidBudget: fin.paidIncome,
-      unpaidBudget: fin.unpaidIncome,
+      summary,
       closedPercent,
-      projectExpensesTotal: fin.projectExpensesTotal,
-      projectExpensesPaid: fin.projectExpensesPaid,
-      salaryExpensesTotal: fin.salaryExpensesTotal,
-      salaryExpensesPaid: fin.salaryExpensesPaid,
-      totalTeamCost,
+      totalTeamPlanned,
+      totalTeamDueNow,
       paidTeamAmount,
-      remainingTeamPay,
     };
   }, [selectedProject]);
 
@@ -637,7 +635,8 @@ export default function App() {
       id: `team-${Date.now()}`,
       role: 'Новая статья',
       payoutType: 'project',
-      totalCost: 10,
+      plannedAmount: 10,
+      dueNowAmount: 0,
       paidAmount: 0,
     };
     updateSelectedProject((proj) => ({
@@ -743,6 +742,47 @@ export default function App() {
     setStore(structuredClone(DEFAULT_STORE));
   };
 
+  const handleUpdateCashboxSettings = (patch: Partial<MultiProjectStore>) => {
+    updateLocalStore((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleAddCashboxOperation = () => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const newOp: CashboxOperation = {
+      id: `op-${Date.now()}`,
+      title: 'Новая операция',
+      date: todayIso,
+      type: 'expense',
+      amount: 10,
+      category: 'Прочее',
+    };
+    updateLocalStore((prev) => ({
+      ...prev,
+      cashboxOperations: [newOp, ...(prev.cashboxOperations || [])],
+    }));
+  };
+
+  const handleUpdateCashboxOperation = (
+    id: string,
+    patch: Partial<CashboxOperation>
+  ) => {
+    updateLocalStore((prev) => ({
+      ...prev,
+      cashboxOperations: (prev.cashboxOperations || []).map((op) =>
+        op.id === id ? { ...op, ...patch } : op
+      ),
+    }));
+  };
+
+  const handleDeleteCashboxOperation = (id: string) => {
+    updateLocalStore((prev) => ({
+      ...prev,
+      cashboxOperations: (prev.cashboxOperations || []).filter(
+        (op) => op.id !== id
+      ),
+    }));
+  };
+
   const showEditorControls = mode === 'editor' && !isLockedView;
   const effectiveTab: WorkspaceTab = showEditorControls ? activeTab : 'project';
 
@@ -832,8 +872,12 @@ export default function App() {
 
         {effectiveTab === 'dashboard' ? (
           <GlobalDashboard
-            projects={store.projects}
+            store={store}
             onJumpToProject={handleJumpToProjectFromDashboard}
+            onUpdateCashboxSettings={handleUpdateCashboxSettings}
+            onAddCashboxOperation={handleAddCashboxOperation}
+            onUpdateCashboxOperation={handleUpdateCashboxOperation}
+            onDeleteCashboxOperation={handleDeleteCashboxOperation}
           />
         ) : (
           <>
@@ -859,12 +903,15 @@ export default function App() {
               plan={selectedProject.plan}
               gistId={gistId}
               mode={mode}
-              totalBudget={metrics.totalBudget}
-              paidBudget={metrics.paidBudget}
-              unpaidBudget={metrics.unpaidBudget}
+              totalBudget={metrics.summary.totalIncome}
+              paidBudget={metrics.summary.paidIncome}
+              unpaidBudget={metrics.summary.unpaidIncome}
               closedPercent={metrics.closedPercent}
-              totalTeamCost={metrics.totalTeamCost}
-              remainingTeamPay={metrics.remainingTeamPay}
+              actualBalance={metrics.summary.actualBalance}
+              plannedProfit={metrics.summary.plannedProfit}
+              totalDueNowExpenses={metrics.summary.totalDueNowExpenses}
+              hasCashGap={metrics.summary.hasCashGap}
+              cashGapAmount={metrics.summary.cashGapAmount}
               onUpdateTitle={handleUpdateTitle}
               onUpdateProjectDate={handleUpdateProjectDate}
               onUpdateDocument={handleUpdateDocument}
@@ -873,6 +920,8 @@ export default function App() {
             <GanttChart
               stages={selectedProject.stages}
               currency={selectedProject.currency}
+              mode={mode}
+              onUpdateWorkStage={showEditorControls ? handleUpdateWorkStage : undefined}
             />
 
             <StagesGrid
@@ -893,12 +942,7 @@ export default function App() {
 
             <FinancialCharts
               currency={selectedProject.currency}
-              totalBudget={metrics.totalBudget}
-              paidBudget={metrics.paidBudget}
-              projectExpensesTotal={metrics.projectExpensesTotal}
-              projectExpensesPaid={metrics.projectExpensesPaid}
-              salaryExpensesTotal={metrics.salaryExpensesTotal}
-              salaryExpensesPaid={metrics.salaryExpensesPaid}
+              summary={metrics.summary}
               stages={selectedProject.stages}
               team={selectedProject.team}
             />
@@ -909,9 +953,10 @@ export default function App() {
               currency={selectedProject.currency}
               areaM2={selectedProject.areaM2 ?? 85}
               mode={mode}
-              totalTeamCost={metrics.totalTeamCost}
+              totalTeamPlanned={metrics.totalTeamPlanned}
+              totalTeamDueNow={metrics.totalTeamDueNow}
               paidTeamAmount={metrics.paidTeamAmount}
-              remainingTeamPay={metrics.remainingTeamPay}
+              hasCashGap={metrics.summary.hasCashGap}
               onUpdateAreaM2={handleUpdateAreaM2}
               onAddTeamItem={handleAddTeamItem}
               onUpdateTeamItem={handleUpdateTeamItem}

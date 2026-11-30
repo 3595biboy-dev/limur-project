@@ -9,6 +9,7 @@ export interface StageExpense {
   title: string;
   amount: number;
   paid: boolean;
+  dueNow?: boolean;
 }
 
 export interface WorkStage {
@@ -28,6 +29,7 @@ export interface ProjectStage {
   name: string;
   amount: number;
   paid: boolean;
+  paidDate?: string; // YYYY-MM-DD
   startDate: string; // YYYY-MM-DD
   endDate: string;   // YYYY-MM-DD
   progress?: number; // 0-100 fallback when workStages is empty
@@ -43,8 +45,19 @@ export interface TeamExpense {
   role: string;
   payoutType?: PayoutType;
   stageId?: string;
-  totalCost: number;
-  paidAmount: number;
+  plannedAmount: number; // Общий план по проекту
+  dueNowAmount: number;  // К оплате сейчас / по текущему этапу
+  paidAmount: number;    // Фактически выплачено
+  paidDate?: string;     // YYYY-MM-DD
+}
+
+export interface CashboxOperation {
+  id: string;
+  title: string;
+  date: string;      // YYYY-MM-DD
+  type: 'income' | 'expense'; // приход / расход
+  amount: number;
+  category: string;  // Налоги, Аренда, Корректировка, Прочее
 }
 
 export type ProjectStatus = 'active' | 'archived';
@@ -70,6 +83,9 @@ export interface MultiProjectStore {
   activeProjectId: string;
   sortOrder: SortOrder;
   projects: ProjectRecord[];
+  cashboxOpeningBalance: number;
+  cashboxOpeningDate: string;
+  cashboxOperations: CashboxOperation[];
   updatedAt?: string;
 }
 

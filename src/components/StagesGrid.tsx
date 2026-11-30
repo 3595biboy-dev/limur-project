@@ -595,7 +595,12 @@ export const StagesGrid: React.FC<StagesGridProps> = ({
                                   </span>
                                 </span>
                                 <span className="font-semibold text-[#1F1D1A] shrink-0">
-                                  {formatNumber(t.totalCost)} {currency}
+                                  {formatNumber(t.plannedAmount)} {currency}
+                                  {t.dueNowAmount > 0 && (
+                                    <span className="ml-1 text-[10px] font-medium text-[#8C6D46]">
+                                      (сейчас: {formatNumber(t.dueNowAmount)})
+                                    </span>
+                                  )}
                                 </span>
                               </div>
                             ))}
@@ -607,73 +612,94 @@ export const StagesGrid: React.FC<StagesGridProps> = ({
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7A736A]">
                               Прямые расходы этапа:
                             </span>
-                            {directExpenses.map((ex) => (
-                              <div
-                                key={ex.id}
-                                className="bg-[#FAF8F5] border border-[#E6DFD5] rounded p-2 space-y-1.5"
-                              >
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="text"
-                                    value={ex.title}
-                                    onChange={(e) =>
-                                      onUpdateStageExpense(stage.id, ex.id, {
-                                        title: e.target.value,
-                                      })
-                                    }
-                                    aria-label="Название расхода этапа"
-                                    className="flex-1 min-w-0 text-xs text-[#1F1D1A] bg-white border border-[#E6DFD5] rounded px-2 py-1"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onDeleteStageExpense(stage.id, ex.id)
-                                    }
-                                    aria-label={`Удалить расход ${ex.title}`}
-                                    className="p-1 text-[#7A736A] hover:text-[#C46D5E] cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onUpdateStageExpense(stage.id, ex.id, {
-                                        paid: !ex.paid,
-                                      })
-                                    }
-                                    className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
-                                      ex.paid
-                                        ? 'bg-[#EEF3F0] text-[#4E735D]'
-                                        : 'bg-[#FAF0EE] text-[#C46D5E]'
-                                    }`}
-                                  >
-                                    {ex.paid ? 'Оплачено' : 'К оплате'}
-                                  </button>
-                                  <div className="flex items-center gap-1">
+                            {directExpenses.map((ex) => {
+                              const nextExpensePatch = (): Partial<StageExpense> => {
+                                if (!ex.paid && !ex.dueNow) {
+                                  return { dueNow: true, paid: false };
+                                }
+                                if (!ex.paid && ex.dueNow) {
+                                  return { paid: true, dueNow: false };
+                                }
+                                return { paid: false, dueNow: false };
+                              };
+
+                              return (
+                                <div
+                                  key={ex.id}
+                                  className="bg-[#FAF8F5] border border-[#E6DFD5] rounded p-2 space-y-1.5"
+                                >
+                                  <div className="flex items-center gap-1.5">
                                     <input
-                                      type="number"
-                                      min={0}
-                                      step="0.5"
-                                      value={ex.amount}
+                                      type="text"
+                                      value={ex.title}
                                       onChange={(e) =>
                                         onUpdateStageExpense(stage.id, ex.id, {
-                                          amount: Math.max(
-                                            0,
-                                            Number(e.target.value) || 0
-                                          ),
+                                          title: e.target.value,
                                         })
                                       }
-                                      className="w-16 text-right text-xs font-semibold tabular-nums bg-white border border-[#E6DFD5] rounded px-1.5 py-0.5"
+                                      aria-label="Название расхода этапа"
+                                      className="flex-1 min-w-0 text-xs text-[#1F1D1A] bg-white border border-[#E6DFD5] rounded px-2 py-1"
                                     />
-                                    <span className="text-[11px] text-[#7A736A]">
-                                      {currency}
-                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onDeleteStageExpense(stage.id, ex.id)
+                                      }
+                                      aria-label={`Удалить расход ${ex.title}`}
+                                      className="p-1 text-[#7A736A] hover:text-[#C46D5E] cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateStageExpense(
+                                          stage.id,
+                                          ex.id,
+                                          nextExpensePatch()
+                                        )
+                                      }
+                                      title="Нажмите для смены статуса: План (позже) → К оплате сейчас → Оплачено"
+                                      className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
+                                        ex.paid
+                                          ? 'bg-[#EEF3F0] text-[#4E735D]'
+                                          : ex.dueNow
+                                            ? 'bg-[#FAF0EE] text-[#C46D5E]'
+                                            : 'bg-[#F3EFE9] text-[#6B655D]'
+                                      }`}
+                                    >
+                                      {ex.paid
+                                        ? 'Оплачено'
+                                        : ex.dueNow
+                                          ? 'К оплате сейчас'
+                                          : 'План (позже)'}
+                                    </button>
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        step="0.5"
+                                        value={ex.amount}
+                                        onChange={(e) =>
+                                          onUpdateStageExpense(stage.id, ex.id, {
+                                            amount: Math.max(
+                                              0,
+                                              Number(e.target.value) || 0
+                                            ),
+                                          })
+                                        }
+                                        className="w-16 text-right text-xs font-semibold tabular-nums bg-white border border-[#E6DFD5] rounded px-1.5 py-0.5"
+                                      />
+                                      <span className="text-[11px] text-[#7A736A]">
+                                        {currency}
+                                      </span>
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
 

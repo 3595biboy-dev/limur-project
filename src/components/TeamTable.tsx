@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Info, Plus, Trash2 } from 'lucide-react';
 import {
   PayoutType,
   ProjectStage,
@@ -14,9 +14,10 @@ interface TeamTableProps {
   currency: string;
   areaM2: number;
   mode: ViewMode;
-  totalTeamCost: number;
+  totalTeamPlanned: number;
+  totalTeamDueNow: number;
   paidTeamAmount: number;
-  remainingTeamPay: number;
+  hasCashGap: boolean;
   onUpdateAreaM2: (area: number) => void;
   onAddTeamItem: () => void;
   onUpdateTeamItem: (id: string, patch: Partial<TeamExpense>) => void;
@@ -29,9 +30,10 @@ export const TeamTable: React.FC<TeamTableProps> = ({
   currency,
   areaM2,
   mode,
-  totalTeamCost,
+  totalTeamPlanned,
+  totalTeamDueNow,
   paidTeamAmount,
-  remainingTeamPay,
+  hasCashGap,
   onUpdateAreaM2,
   onAddTeamItem,
   onUpdateTeamItem,
@@ -48,16 +50,17 @@ export const TeamTable: React.FC<TeamTableProps> = ({
 
   const showTable = isEditor || clientExpanded;
   const safeArea = areaM2 > 0 ? areaM2 : 1;
+  const remainingPlannedTotal = Math.max(0, totalTeamPlanned - paidTeamAmount);
 
   return (
     <section className="bg-white border border-[#E6DFD5] rounded-xl overflow-hidden print-break-avoid">
       <div className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h2 className="font-serif-display text-2xl font-bold text-[#1F1D1A]">
-            Команда проекта: оплаты и остаток
+            Команда проекта: план, текущие выплаты и факт
           </h2>
           <p className="text-xs text-[#7A736A] mt-0.5">
-            Детализация выплат по ролям, типу выплаты (По объекту / Оклад), привязке к этапу и ставке за м² ({currency})
+            Разделение на общий план по проекту, «к оплате сейчас» (0 для будущих работ) и фактически выплаченные суммы ({currency})
           </p>
         </div>
 
@@ -117,17 +120,48 @@ export const TeamTable: React.FC<TeamTableProps> = ({
 
       {showTable && (
         <div className="border-t border-[#E6DFD5] overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[880px]">
+          <table className="w-full text-left border-collapse min-w-[1040px]">
             <thead>
               <tr className="bg-[#FAF8F5] border-b border-[#E6DFD5] text-[11px] font-semibold uppercase tracking-wider text-[#7A736A]">
                 <th className="py-3 px-6">Команда / Статья</th>
                 <th className="py-3 px-3">Тип выплаты</th>
                 <th className="py-3 px-3">Этап оплаты</th>
-                <th className="py-3 px-4 text-right">Общие затраты</th>
-                <th className="py-3 px-4 text-right">Ставка / м²</th>
-                <th className="py-3 px-4 text-right">Оплачено</th>
-                <th className="py-3 px-4 text-right">Осталось оплатить</th>
-                <th className="py-3 px-6 text-right">Доля (%)</th>
+                <th className="py-3 px-3 text-right">
+                  <span
+                    className="inline-flex items-center justify-end gap-1"
+                    title="План на весь проект (например, работа визера через 1,5 месяца). Участвует в плановой прибыли, но не создаёт кассовый разрыв сегодня."
+                  >
+                    <span>План по проекту</span>
+                    <Info className="w-3 h-3 text-[#B8956A]" />
+                  </span>
+                </th>
+                <th className="py-3 px-3 text-right">Ставка / м²</th>
+                <th className="py-3 px-3 text-right">
+                  <span
+                    className="inline-flex items-center justify-end gap-1"
+                    title="Факт на сегодня: сумма, которую нужно выплатить по текущему этапу сейчас. Для будущих этапов оставляйте 0."
+                  >
+                    <span>К оплате сейчас</span>
+                    <Info className="w-3 h-3 text-[#B8956A]" />
+                  </span>
+                </th>
+                <th className="py-3 px-3 text-right">
+                  <span
+                    className="inline-flex items-center justify-end gap-1"
+                    title="Факт на сегодня: уже фактически перечислено исполнителю."
+                  >
+                    <span>Выплачено</span>
+                    <Info className="w-3 h-3 text-[#4E735D]" />
+                  </span>
+                </th>
+                <th className="py-3 px-3 text-right">
+                  <span
+                    title="Оставшийся плановый бюджет статьи (План − Выплачено) на весь срок проекта."
+                  >
+                    Остаток по плану
+                  </span>
+                </th>
+                <th className="py-3 px-5 text-right">Доля (%)</th>
                 {isEditor && <th className="no-print py-3 px-4 w-12" />}
               </tr>
             </thead>
@@ -136,7 +170,7 @@ export const TeamTable: React.FC<TeamTableProps> = ({
               {team.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={isEditor ? 9 : 8}
+                    colSpan={isEditor ? 10 : 9}
                     className="py-8 text-center text-sm text-[#7A736A]"
                   >
                     Статьи расходов не добавлены.
@@ -144,15 +178,15 @@ export const TeamTable: React.FC<TeamTableProps> = ({
                 </tr>
               ) : (
                 team.map((item) => {
-                  const remaining = Math.max(
+                  const remainingPlanned = Math.max(
                     0,
-                    item.totalCost - item.paidAmount
+                    item.plannedAmount - item.paidAmount
                   );
                   const sharePct =
-                    totalTeamCost > 0
-                      ? (item.totalCost / totalTeamCost) * 100
+                    totalTeamPlanned > 0
+                      ? (item.plannedAmount / totalTeamPlanned) * 100
                       : 0;
-                  const perM2 = (item.totalCost * 1000) / safeArea;
+                  const perM2 = (item.plannedAmount * 1000) / safeArea;
                   const payoutType: PayoutType =
                     item.payoutType === 'salary' ? 'salary' : 'project';
                   const linkedStageName =
@@ -174,7 +208,7 @@ export const TeamTable: React.FC<TeamTableProps> = ({
                               })
                             }
                             aria-label="Название роли или статьи"
-                            className="w-full max-w-[190px] text-sm font-medium text-[#1F1D1A] bg-[#FAF8F5] border border-[#E6DFD5] focus:border-[#B8956A] focus:outline-none rounded-md px-2.5 py-1.5"
+                            className="w-full max-w-[175px] text-sm font-medium text-[#1F1D1A] bg-[#FAF8F5] border border-[#E6DFD5] focus:border-[#B8956A] focus:outline-none rounded-md px-2.5 py-1.5"
                           />
                         ) : (
                           item.role
@@ -215,7 +249,7 @@ export const TeamTable: React.FC<TeamTableProps> = ({
                               })
                             }
                             aria-label={`Этап оплаты: ${item.role}`}
-                            className="max-w-[170px] text-xs text-[#4A453E] bg-[#FAF8F5] border border-[#E6DFD5] focus:border-[#B8956A] focus:outline-none rounded-md px-2 py-1.5 cursor-pointer"
+                            className="max-w-[165px] text-xs text-[#4A453E] bg-[#FAF8F5] border border-[#E6DFD5] focus:border-[#B8956A] focus:outline-none rounded-md px-2 py-1.5 cursor-pointer"
                           >
                             <option value="">Без привязки</option>
                             {stages.map((st) => (
@@ -225,33 +259,34 @@ export const TeamTable: React.FC<TeamTableProps> = ({
                             ))}
                           </select>
                         ) : (
-                          <span className="text-[#6B655D] truncate block max-w-[160px]">
+                          <span className="text-[#6B655D] truncate block max-w-[155px]">
                             {linkedStageName}
                           </span>
                         )}
                       </td>
 
-                      <td className="py-3 px-4 text-right tabular-nums text-[#1F1D1A]">
+                      {/* plannedAmount */}
+                      <td className="py-3 px-3 text-right tabular-nums text-[#1F1D1A]">
                         {isEditor ? (
                           <input
                             type="number"
                             min={0}
                             step="0.5"
-                            value={item.totalCost}
+                            value={item.plannedAmount}
                             onChange={(e) =>
                               onUpdateTeamItem(item.id, {
-                                totalCost: Math.max(
+                                plannedAmount: Math.max(
                                   0,
                                   Number(e.target.value) || 0
                                 ),
                               })
                             }
-                            aria-label={`Общие затраты: ${item.role}`}
-                            className="w-22 text-right text-sm font-medium text-[#1F1D1A] tabular-nums bg-[#FAF8F5] border border-[#E6DFD5] focus:border-[#B8956A] focus:outline-none rounded-md px-2 py-1.5"
+                            aria-label={`План по проекту: ${item.role}`}
+                            className="w-20 text-right text-sm font-medium text-[#1F1D1A] tabular-nums bg-[#FAF8F5] border border-[#E6DFD5] focus:border-[#B8956A] focus:outline-none rounded-md px-2 py-1.5"
                           />
                         ) : (
                           <span>
-                            {formatNumber(item.totalCost)}{' '}
+                            {formatNumber(item.plannedAmount)}{' '}
                             <span className="text-xs text-[#7A736A]">
                               {currency}
                             </span>
@@ -259,11 +294,56 @@ export const TeamTable: React.FC<TeamTableProps> = ({
                         )}
                       </td>
 
-                      <td className="py-3 px-4 text-right tabular-nums text-xs text-[#6B655D]">
+                      {/* rate / m2 */}
+                      <td className="py-3 px-3 text-right tabular-nums text-xs text-[#6B655D]">
                         {Math.round(perM2).toLocaleString('ru-RU')} ₽/м²
                       </td>
 
-                      <td className="py-3 px-4 text-right tabular-nums text-[#4E735D] font-medium">
+                      {/* dueNowAmount */}
+                      <td className="py-3 px-3 text-right tabular-nums">
+                        {isEditor ? (
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            value={item.dueNowAmount}
+                            onChange={(e) =>
+                              onUpdateTeamItem(item.id, {
+                                dueNowAmount: Math.max(
+                                  0,
+                                  Number(e.target.value) || 0
+                                ),
+                              })
+                            }
+                            aria-label={`К оплате сейчас: ${item.role}`}
+                            className={`w-20 text-right text-sm font-semibold tabular-nums bg-[#FAF8F5] border focus:border-[#B8956A] focus:outline-none rounded-md px-2 py-1.5 ${
+                              item.dueNowAmount > 0
+                                ? hasCashGap
+                                  ? 'border-[#C46D5E]/50 text-[#C46D5E]'
+                                  : 'border-[#B8956A]/60 text-[#8C6D46]'
+                                : 'border-[#E6DFD5] text-[#7A736A]'
+                            }`}
+                          />
+                        ) : (
+                          <span
+                            className={`font-semibold ${
+                              item.dueNowAmount > 0
+                                ? hasCashGap
+                                  ? 'text-[#C46D5E]'
+                                  : 'text-[#8C6D46]'
+                                : 'text-[#7A736A]'
+                            }`}
+                          >
+                            {formatNumber(item.dueNowAmount)}{' '}
+                            <span className="text-xs font-normal text-[#7A736A]">
+                              {currency}
+                            </span>
+                          </span>
+                        )}
+                      </td>
+
+                      {/* paidAmount */}
+                      <td className="py-3 px-3 text-right tabular-nums text-[#4E735D] font-medium">
                         {isEditor ? (
                           <input
                             type="number"
@@ -278,8 +358,8 @@ export const TeamTable: React.FC<TeamTableProps> = ({
                                 ),
                               })
                             }
-                            aria-label={`Оплачено: ${item.role}`}
-                            className="w-22 text-right text-sm font-medium text-[#4E735D] tabular-nums bg-[#FAF8F5] border border-[#E6DFD5] focus:border-[#B8956A] focus:outline-none rounded-md px-2 py-1.5"
+                            aria-label={`Выплачено: ${item.role}`}
+                            className="w-20 text-right text-sm font-medium text-[#4E735D] tabular-nums bg-[#FAF8F5] border border-[#E6DFD5] focus:border-[#B8956A] focus:outline-none rounded-md px-2 py-1.5"
                           />
                         ) : (
                           <span>
@@ -291,19 +371,22 @@ export const TeamTable: React.FC<TeamTableProps> = ({
                         )}
                       </td>
 
+                      {/* Remaining planned (neutral — future work is NOT an immediate debt!) */}
                       <td
-                        className={`py-3 px-4 text-right tabular-nums font-semibold ${
-                          remaining > 0 ? 'text-[#C46D5E]' : 'text-[#4E735D]'
+                        className={`py-3 px-3 text-right tabular-nums font-medium ${
+                          remainingPlanned === 0
+                            ? 'text-[#4E735D]'
+                            : 'text-[#6B655D]'
                         }`}
                       >
-                        {formatNumber(remaining)}{' '}
+                        {formatNumber(remainingPlanned)}{' '}
                         <span className="text-xs font-normal text-[#7A736A]">
                           {currency}
                         </span>
                       </td>
 
-                      <td className="py-3 px-6 text-right tabular-nums text-[#6B655D]">
-                        {sharePct.toFixed(2)}%
+                      <td className="py-3 px-5 text-right tabular-nums text-[#6B655D]">
+                        {sharePct.toFixed(1)}%
                       </td>
 
                       {isEditor && (
@@ -330,42 +413,61 @@ export const TeamTable: React.FC<TeamTableProps> = ({
                   <td className="py-3.5 px-6" colSpan={3}>
                     Итого по команде
                   </td>
-                  <td className="py-3.5 px-4 text-right tabular-nums">
-                    {formatNumber(totalTeamCost)}{' '}
+                  <td className="py-3.5 px-3 text-right tabular-nums">
+                    {formatNumber(totalTeamPlanned)}{' '}
                     <span className="text-xs font-normal text-[#7A736A]">
                       {currency}
                     </span>
                   </td>
-                  <td className="py-3.5 px-4 text-right tabular-nums text-xs font-semibold text-[#6B655D]">
+                  <td className="py-3.5 px-3 text-right tabular-nums text-xs font-semibold text-[#6B655D]">
                     {Math.round(
-                      (totalTeamCost * 1000) / safeArea
+                      (totalTeamPlanned * 1000) / safeArea
                     ).toLocaleString('ru-RU')}{' '}
                     ₽/м²
                   </td>
-                  <td className="py-3.5 px-4 text-right tabular-nums text-[#4E735D]">
+                  <td
+                    className={`py-3.5 px-3 text-right tabular-nums ${
+                      totalTeamDueNow > 0
+                        ? hasCashGap
+                          ? 'text-[#C46D5E]'
+                          : 'text-[#8C6D46]'
+                        : 'text-[#6B655D]'
+                    }`}
+                  >
+                    {formatNumber(totalTeamDueNow)}{' '}
+                    <span className="text-xs font-normal text-[#7A736A]">
+                      {currency}
+                    </span>
+                  </td>
+                  <td className="py-3.5 px-3 text-right tabular-nums text-[#4E735D]">
                     {formatNumber(paidTeamAmount)}{' '}
                     <span className="text-xs font-normal text-[#7A736A]">
                       {currency}
                     </span>
                   </td>
-                  <td
-                    className={`py-3.5 px-4 text-right tabular-nums ${
-                      remainingTeamPay > 0 ? 'text-[#C46D5E]' : 'text-[#4E735D]'
-                    }`}
-                  >
-                    {formatNumber(remainingTeamPay)}{' '}
+                  <td className="py-3.5 px-3 text-right tabular-nums text-[#6B655D]">
+                    {formatNumber(remainingPlannedTotal)}{' '}
                     <span className="text-xs font-normal text-[#7A736A]">
                       {currency}
                     </span>
                   </td>
-                  <td className="py-3.5 px-6 text-right tabular-nums">
-                    {totalTeamCost > 0 ? '100.00%' : '0.00%'}
+                  <td className="py-3.5 px-5 text-right tabular-nums">
+                    {totalTeamPlanned > 0 ? '100%' : '0%'}
                   </td>
                   {isEditor && <td className="no-print" />}
                 </tr>
               </tfoot>
             )}
           </table>
+
+          <div className="px-6 py-3 bg-[#FAF8F5]/70 border-t border-[#E6DFD5]/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7A736A]">
+            <span>
+              <strong className="text-[#1F1D1A] font-medium">План по проекту</strong> — бюджет на весь срок (участвует в плановой прибыли).
+            </span>
+            <span>
+              <strong className="text-[#1F1D1A] font-medium">К оплате сейчас + Выплачено</strong> — обязательства на сегодня (проверка кассового разрыва).
+            </span>
+          </div>
         </div>
       )}
     </section>

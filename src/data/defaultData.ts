@@ -1,4 +1,5 @@
 import {
+  CashboxOperation,
   MultiProjectStore,
   PayoutType,
   ProjectDocument,
@@ -74,10 +75,13 @@ export function getStageExpensesBreakdown(
   team: TeamExpense[]
 ): {
   directTotal: number;
+  directDueNow: number;
   directPaid: number;
   linkedTotal: number;
+  linkedDueNow: number;
   linkedPaid: number;
   totalExpenses: number;
+  dueNowExpenses: number;
   paidExpenses: number;
 } {
   const direct = stage.expenses || [];
@@ -85,33 +89,52 @@ export function getStageExpensesBreakdown(
   const directPaid = direct
     .filter((e) => e.paid)
     .reduce((sum, e) => sum + e.amount, 0);
+  const directDueNow = direct
+    .filter((e) => !e.paid && e.dueNow)
+    .reduce((sum, e) => sum + e.amount, 0);
 
   const linked = team.filter((t) => t.stageId === stage.id);
-  const linkedTotal = linked.reduce((sum, t) => sum + t.totalCost, 0);
+  const linkedTotal = linked.reduce((sum, t) => sum + t.plannedAmount, 0);
+  const linkedDueNow = linked.reduce((sum, t) => sum + t.dueNowAmount, 0);
   const linkedPaid = linked.reduce((sum, t) => sum + t.paidAmount, 0);
 
   return {
     directTotal,
+    directDueNow,
     directPaid,
     linkedTotal,
+    linkedDueNow,
     linkedPaid,
     totalExpenses: directTotal + linkedTotal,
+    dueNowExpenses: directDueNow + linkedDueNow,
     paidExpenses: directPaid + linkedPaid,
   };
 }
 
-export function getProjectFinancialSummary(project: ProjectRecord): {
+export interface ProjectFinancialSummary {
   totalIncome: number;
   paidIncome: number;
   unpaidIncome: number;
-  projectExpensesTotal: number;
+  projectExpensesPlanned: number;
+  projectExpensesDueNow: number;
   projectExpensesPaid: number;
-  salaryExpensesTotal: number;
+  salaryExpensesPlanned: number;
+  salaryExpensesDueNow: number;
   salaryExpensesPaid: number;
-  totalExpenses: number;
+  totalPlannedExpenses: number;
+  totalDueNowExpenses: number;
   totalPaidExpenses: number;
-  netMargin: number;
-} {
+  plannedProfit: number;        // Total Contract Budget - Sum(plannedAmount)
+  actualBalance: number;        // Paid by Client - Sum(paidAmount)
+  immediateObligations: number; // Sum(paidAmount) + Sum(dueNowAmount)
+  hasCashGap: boolean;          // Paid by Client < (Sum(paidAmount) + Sum(dueNowAmount))
+  cashGapAmount: number;
+  freeCashAfterDueNow: number;
+}
+
+export function getProjectFinancialSummary(
+  project: ProjectRecord
+): ProjectFinancialSummary {
   const totalIncome = project.stages.reduce((sum, s) => sum + s.amount, 0);
   const paidIncome = project.stages
     .filter((s) => s.paid)
@@ -123,8 +146,12 @@ export function getProjectFinancialSummary(project: ProjectRecord): {
     (t) => t.payoutType !== 'salary'
   );
 
-  const salaryExpensesTotal = salaryItems.reduce(
-    (sum, t) => sum + t.totalCost,
+  const salaryExpensesPlanned = salaryItems.reduce(
+    (sum, t) => sum + t.plannedAmount,
+    0
+  );
+  const salaryExpensesDueNow = salaryItems.reduce(
+    (sum, t) => sum + t.dueNowAmount,
     0
   );
   const salaryExpensesPaid = salaryItems.reduce(
@@ -132,7 +159,7 @@ export function getProjectFinancialSummary(project: ProjectRecord): {
     0
   );
 
-  const stageDirectTotal = project.stages.reduce(
+  const stageDirectPlanned = project.stages.reduce(
     (sum, s) => sum + (s.expenses || []).reduce((acc, e) => acc + e.amount, 0),
     0
   );
@@ -144,29 +171,55 @@ export function getProjectFinancialSummary(project: ProjectRecord): {
         .reduce((acc, e) => acc + e.amount, 0),
     0
   );
+  const stageDirectDueNow = project.stages.reduce(
+    (sum, s) =>
+      sum +
+      (s.expenses || [])
+        .filter((e) => !e.paid && e.dueNow)
+        .reduce((acc, e) => acc + e.amount, 0),
+    0
+  );
 
-  const projectExpensesTotal =
-    projectTeamItems.reduce((sum, t) => sum + t.totalCost, 0) +
-    stageDirectTotal;
+  const projectExpensesPlanned =
+    projectTeamItems.reduce((sum, t) => sum + t.plannedAmount, 0) +
+    stageDirectPlanned;
+  const projectExpensesDueNow =
+    projectTeamItems.reduce((sum, t) => sum + t.dueNowAmount, 0) +
+    stageDirectDueNow;
   const projectExpensesPaid =
     projectTeamItems.reduce((sum, t) => sum + t.paidAmount, 0) +
     stageDirectPaid;
 
-  const totalExpenses = projectExpensesTotal + salaryExpensesTotal;
+  const totalPlannedExpenses = projectExpensesPlanned + salaryExpensesPlanned;
+  const totalDueNowExpenses = projectExpensesDueNow + salaryExpensesDueNow;
   const totalPaidExpenses = projectExpensesPaid + salaryExpensesPaid;
-  const netMargin = totalIncome - totalExpenses;
+
+  const plannedProfit = totalIncome - totalPlannedExpenses;
+  const actualBalance = paidIncome - totalPaidExpenses;
+  const immediateObligations = totalPaidExpenses + totalDueNowExpenses;
+  const hasCashGap = paidIncome < immediateObligations;
+  const cashGapAmount = hasCashGap ? immediateObligations - paidIncome : 0;
+  const freeCashAfterDueNow = paidIncome - immediateObligations;
 
   return {
     totalIncome,
     paidIncome,
     unpaidIncome,
-    projectExpensesTotal,
+    projectExpensesPlanned,
+    projectExpensesDueNow,
     projectExpensesPaid,
-    salaryExpensesTotal,
+    salaryExpensesPlanned,
+    salaryExpensesDueNow,
     salaryExpensesPaid,
-    totalExpenses,
+    totalPlannedExpenses,
+    totalDueNowExpenses,
     totalPaidExpenses,
-    netMargin,
+    plannedProfit,
+    actualBalance,
+    immediateObligations,
+    hasCashGap,
+    cashGapAmount,
+    freeCashAfterDueNow,
   };
 }
 
@@ -285,7 +338,8 @@ export function createDefaultProject(
         role: 'Дизайнер',
         payoutType: 'salary',
         stageId: 'stage-1',
-        totalCost: 25,
+        plannedAmount: 25,
+        dueNowAmount: 5,
         paidAmount: 20,
       },
       {
@@ -293,7 +347,8 @@ export function createDefaultProject(
         role: 'Визер',
         payoutType: 'project',
         stageId: 'stage-2',
-        totalCost: 20,
+        plannedAmount: 20,
+        dueNowAmount: 10,
         paidAmount: 10,
       },
       {
@@ -301,7 +356,8 @@ export function createDefaultProject(
         role: 'Чертёж',
         payoutType: 'project',
         stageId: 'stage-3',
-        totalCost: 25,
+        plannedAmount: 25,
+        dueNowAmount: 0,
         paidAmount: 1.5,
       },
       {
@@ -309,7 +365,8 @@ export function createDefaultProject(
         role: 'Замеры',
         payoutType: 'project',
         stageId: 'stage-1',
-        totalCost: 5,
+        plannedAmount: 5,
+        dueNowAmount: 0,
         paidAmount: 5,
       },
       {
@@ -317,7 +374,8 @@ export function createDefaultProject(
         role: 'Бенз и печать',
         payoutType: 'project',
         stageId: 'stage-3',
-        totalCost: 5,
+        plannedAmount: 5,
+        dueNowAmount: 0,
         paidAmount: 2.5,
       },
     ],
@@ -421,7 +479,8 @@ export function createNewProjectTemplate(index: number): ProjectRecord {
         role: 'Дизайнер',
         payoutType: 'salary',
         stageId: st1,
-        totalCost: 25,
+        plannedAmount: 25,
+        dueNowAmount: 0,
         paidAmount: 0,
       },
       {
@@ -429,7 +488,8 @@ export function createNewProjectTemplate(index: number): ProjectRecord {
         role: 'Визер',
         payoutType: 'project',
         stageId: st2,
-        totalCost: 20,
+        plannedAmount: 20,
+        dueNowAmount: 0,
         paidAmount: 0,
       },
       {
@@ -437,7 +497,8 @@ export function createNewProjectTemplate(index: number): ProjectRecord {
         role: 'Чертёж',
         payoutType: 'project',
         stageId: st3,
-        totalCost: 25,
+        plannedAmount: 25,
+        dueNowAmount: 0,
         paidAmount: 0,
       },
       {
@@ -445,7 +506,8 @@ export function createNewProjectTemplate(index: number): ProjectRecord {
         role: 'Замеры',
         payoutType: 'project',
         stageId: st1,
-        totalCost: 5,
+        plannedAmount: 5,
+        dueNowAmount: 0,
         paidAmount: 0,
       },
       {
@@ -453,7 +515,8 @@ export function createNewProjectTemplate(index: number): ProjectRecord {
         role: 'Бенз и печать',
         payoutType: 'project',
         stageId: st3,
-        totalCost: 5,
+        plannedAmount: 5,
+        dueNowAmount: 0,
         paidAmount: 0,
       },
     ],
@@ -464,7 +527,42 @@ export const DEFAULT_STORE: MultiProjectStore = {
   activeProjectId: 'limur-default',
   sortOrder: 'newest',
   projects: [createDefaultProject()],
+  cashboxOpeningBalance: 150,
+  cashboxOpeningDate: '2026-11-01',
+  cashboxOperations: [
+    {
+      id: 'op-1',
+      title: 'Аренда студии за ноябрь',
+      date: '2026-11-05',
+      type: 'expense',
+      amount: 45,
+      category: 'Аренда',
+    },
+    {
+      id: 'op-2',
+      title: 'Налоги ИП и взводы',
+      date: '2026-11-15',
+      type: 'expense',
+      amount: 25,
+      category: 'Налоги',
+    },
+  ],
 };
+
+function sanitizeCashboxOperations(rawOps: unknown): CashboxOperation[] {
+  if (!Array.isArray(rawOps)) return DEFAULT_STORE.cashboxOperations;
+  return rawOps.map((op, idx) => {
+    const o = (op || {}) as Partial<CashboxOperation>;
+    return {
+      id: typeof o.id === 'string' && o.id ? o.id : `op-${idx + 1}`,
+      title: typeof o.title === 'string' && o.title ? o.title : `Операция ${idx + 1}`,
+      date: typeof o.date === 'string' && o.date ? o.date : '2026-11-01',
+      type: o.type === 'income' ? 'income' : 'expense',
+      amount: Number.isFinite(Number(o.amount)) ? Math.max(0, Number(o.amount)) : 0,
+      category: typeof o.category === 'string' && o.category ? o.category : 'Прочее',
+    };
+  });
+}
 
 function sanitizeDocument(
   raw: unknown,
@@ -498,6 +596,7 @@ function sanitizeStageExpenses(rawExpenses: unknown): StageExpense[] {
         ? Math.max(0, Number(e.amount))
         : 0,
       paid: Boolean(e.paid),
+      dueNow: Boolean(e.dueNow),
     };
   });
 }
@@ -551,6 +650,14 @@ function sanitizeStages(rawStages: unknown): ProjectStage[] {
         ? Math.max(0, Number(s.amount))
         : 0,
       paid,
+      paidDate:
+        typeof s.paidDate === 'string' && s.paidDate
+          ? s.paidDate
+          : paid
+            ? typeof s.endDate === 'string' && s.endDate
+              ? s.endDate
+              : '2026-11-01'
+            : undefined,
       startDate:
         typeof s.startDate === 'string' && s.startDate
           ? s.startDate
@@ -570,21 +677,33 @@ function sanitizeStages(rawStages: unknown): ProjectStage[] {
 function sanitizeTeam(rawTeam: unknown): TeamExpense[] {
   if (!Array.isArray(rawTeam)) return createDefaultProject().team;
   return rawTeam.map((member, idx) => {
-    const m = (member || {}) as Partial<TeamExpense>;
+    const m = (member || {}) as Partial<TeamExpense> & { totalCost?: number };
     const payoutType: PayoutType =
       m.payoutType === 'salary' ? 'salary' : 'project';
+    const rawPlanned =
+      m.plannedAmount !== undefined ? m.plannedAmount : m.totalCost;
+    const paidAmount = Number.isFinite(Number(m.paidAmount))
+      ? Math.max(0, Number(m.paidAmount))
+      : 0;
     return {
       id: typeof m.id === 'string' && m.id ? m.id : `team-${idx + 1}`,
       role: typeof m.role === 'string' ? m.role : `Статья ${idx + 1}`,
       payoutType,
       stageId:
         typeof m.stageId === 'string' && m.stageId ? m.stageId : undefined,
-      totalCost: Number.isFinite(Number(m.totalCost))
-        ? Math.max(0, Number(m.totalCost))
+      plannedAmount: Number.isFinite(Number(rawPlanned))
+        ? Math.max(0, Number(rawPlanned))
         : 0,
-      paidAmount: Number.isFinite(Number(m.paidAmount))
-        ? Math.max(0, Number(m.paidAmount))
+      dueNowAmount: Number.isFinite(Number(m.dueNowAmount))
+        ? Math.max(0, Number(m.dueNowAmount))
         : 0,
+      paidAmount,
+      paidDate:
+        typeof m.paidDate === 'string' && m.paidDate
+          ? m.paidDate
+          : paidAmount > 0
+            ? '2026-11-10'
+            : undefined,
     };
   });
 }
@@ -664,6 +783,14 @@ export function normalizeMultiProjectStore(raw: unknown): MultiProjectStore {
       activeProjectId: migratedProject.id,
       sortOrder: 'newest',
       projects: [migratedProject],
+      cashboxOpeningBalance: Number.isFinite(Number(candidate.cashboxOpeningBalance))
+        ? Number(candidate.cashboxOpeningBalance)
+        : 150,
+      cashboxOpeningDate:
+        typeof candidate.cashboxOpeningDate === 'string' && candidate.cashboxOpeningDate
+          ? candidate.cashboxOpeningDate
+          : '2026-11-01',
+      cashboxOperations: sanitizeCashboxOperations(candidate.cashboxOperations),
     };
   }
 
@@ -684,6 +811,14 @@ export function normalizeMultiProjectStore(raw: unknown): MultiProjectStore {
       : firstActive.id,
     sortOrder,
     projects,
+    cashboxOpeningBalance: Number.isFinite(Number(candidate.cashboxOpeningBalance))
+      ? Number(candidate.cashboxOpeningBalance)
+      : 150,
+    cashboxOpeningDate:
+      typeof candidate.cashboxOpeningDate === 'string' && candidate.cashboxOpeningDate
+        ? candidate.cashboxOpeningDate
+        : '2026-11-01',
+    cashboxOperations: sanitizeCashboxOperations(candidate.cashboxOperations),
     updatedAt:
       typeof candidate.updatedAt === 'string' ? candidate.updatedAt : undefined,
   };

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
@@ -31,8 +32,11 @@ interface ProjectHeroSectionProps {
   paidBudget: number;
   unpaidBudget: number;
   closedPercent: number;
-  totalTeamCost: number;
-  remainingTeamPay: number;
+  actualBalance: number;
+  plannedProfit: number;
+  totalDueNowExpenses: number;
+  hasCashGap: boolean;
+  cashGapAmount: number;
   onUpdateTitle: (title: string) => void;
   onUpdateProjectDate: (date: string) => void;
   onUpdateDocument: (key: 'kp' | 'plan', patch: Partial<ProjectDocument>) => void;
@@ -51,8 +55,11 @@ export const ProjectHeroSection: React.FC<ProjectHeroSectionProps> = ({
   paidBudget,
   unpaidBudget,
   closedPercent,
-  totalTeamCost,
-  remainingTeamPay,
+  actualBalance,
+  plannedProfit,
+  totalDueNowExpenses,
+  hasCashGap,
+  cashGapAmount,
   onUpdateTitle,
   onUpdateProjectDate,
   onUpdateDocument,
@@ -336,11 +343,19 @@ export const ProjectHeroSection: React.FC<ProjectHeroSectionProps> = ({
       {/* 3 Top KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 print-break-avoid">
         {/* KPI 1 */}
-        <div className="bg-white border border-[#E6DFD5] rounded-xl p-6 flex flex-col justify-between gap-4">
+        <div
+          className="bg-white border border-[#E6DFD5] rounded-xl p-6 flex flex-col justify-between gap-3"
+          title="План на весь проект: общая сумма договора по всем этапам оплаты"
+        >
           <div className="flex items-start justify-between gap-3">
-            <span className="text-sm font-medium text-[#6B655D]">
-              Общий бюджет (Этапы)
-            </span>
+            <div>
+              <span className="text-sm font-medium text-[#6B655D] block">
+                Общий бюджет (Этапы)
+              </span>
+              <span className="text-[11px] text-[#7A736A]">
+                План на весь проект
+              </span>
+            </div>
             <CheckCircle2 className="w-4 h-4 text-[#4E735D] shrink-0 mt-0.5" />
           </div>
           <div className="flex items-baseline justify-between gap-3 flex-wrap">
@@ -349,60 +364,95 @@ export const ProjectHeroSection: React.FC<ProjectHeroSectionProps> = ({
               <span className="text-base font-medium text-[#7A736A]">{currency}</span>
             </div>
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4E735D] bg-[#EEF3F0] px-2.5 py-1 rounded-md tabular-nums whitespace-nowrap">
-              Оплачено: {formatNumber(paidBudget)}
+              Получено (факт): {formatNumber(paidBudget)}
             </span>
           </div>
         </div>
 
         {/* KPI 2 */}
-        <div className="bg-white border border-[#E6DFD5] rounded-xl p-6 flex flex-col justify-between gap-4">
+        <div
+          className="bg-white border border-[#E6DFD5] rounded-xl p-6 flex flex-col justify-between gap-3"
+          title="Остаток поступлений от заказчика по неоплаченным этапам договора"
+        >
           <div className="flex items-start justify-between gap-3">
-            <span className="text-sm font-medium text-[#6B655D]">
-              Остаток на сегодня (к оплате)
-            </span>
+            <div>
+              <span className="text-sm font-medium text-[#6B655D] block">
+                Остаток по договору
+              </span>
+              <span className="text-[11px] text-[#7A736A]">
+                К получению от заказчика
+              </span>
+            </div>
             <Clock
               className={`w-4 h-4 shrink-0 mt-0.5 ${
-                unpaidBudget > 0 ? 'text-[#C46D5E]' : 'text-[#4E735D]'
+                unpaidBudget > 0 ? 'text-[#B8956A]' : 'text-[#4E735D]'
               }`}
             />
           </div>
           <div className="flex items-baseline justify-between gap-3 flex-wrap">
-            <div
-              className={`text-3xl font-bold tabular-nums tracking-tight ${
-                unpaidBudget > 0 ? 'text-[#C46D5E]' : 'text-[#4E735D]'
-              }`}
-            >
+            <div className="text-3xl font-bold text-[#1F1D1A] tabular-nums tracking-tight">
               {formatNumber(unpaidBudget)}{' '}
               <span className="text-base font-medium text-[#7A736A]">{currency}</span>
             </div>
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1F1D1A] bg-[#F3EFE9] px-2.5 py-1 rounded-md tabular-nums whitespace-nowrap">
-              {formatNumber(closedPercent)}% закрыто
+              {formatNumber(closedPercent)}% оплачено
             </span>
           </div>
         </div>
 
-        {/* KPI 3 */}
-        <div className="bg-white border border-[#E6DFD5] rounded-xl p-6 flex flex-col justify-between gap-4">
+        {/* KPI 3: Фактический баланс объекта + Cash Gap Check */}
+        <div
+          className={`border rounded-xl p-6 flex flex-col justify-between gap-3 ${
+            hasCashGap
+              ? 'bg-[#FAF0EE]/50 border-[#C46D5E]/50'
+              : 'bg-white border-[#E6DFD5]'
+          }`}
+          title="Факт на сегодня: Получено от заказчика − Фактически выплачено. Кассовый разрыв возникает только если поступивших денег не хватает на уже выплаченное + «К оплате сейчас»."
+        >
           <div className="flex items-start justify-between gap-3">
-            <span className="text-sm font-medium text-[#6B655D]">
-              Расходы команды / Остаток выплат
-            </span>
-            <Wallet className="w-4 h-4 text-[#B8956A] shrink-0 mt-0.5" />
+            <div>
+              <span className="text-sm font-medium text-[#6B655D] block">
+                Фактический баланс объекта
+              </span>
+              <span className="text-[11px] text-[#7A736A]">
+                Факт на сегодня · Плановая прибыль:{' '}
+                <strong
+                  className={
+                    plannedProfit < 0
+                      ? 'text-[#C46D5E] font-semibold'
+                      : 'text-[#4E735D] font-semibold'
+                  }
+                >
+                  {plannedProfit > 0 ? '+' : ''}
+                  {formatNumber(plannedProfit)} {currency}
+                </strong>
+              </span>
+            </div>
+            {hasCashGap ? (
+              <AlertTriangle className="w-4 h-4 text-[#C46D5E] shrink-0 mt-0.5" />
+            ) : (
+              <Wallet className="w-4 h-4 text-[#B8956A] shrink-0 mt-0.5" />
+            )}
           </div>
           <div className="flex items-baseline justify-between gap-3 flex-wrap">
-            <div className="text-3xl font-bold text-[#1F1D1A] tabular-nums tracking-tight">
-              {formatNumber(totalTeamCost)}{' '}
-              <span className="text-base font-medium text-[#7A736A]">{currency}</span>
-            </div>
-            <span
-              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md tabular-nums whitespace-nowrap ${
-                remainingTeamPay > 0
-                  ? 'text-[#C46D5E] bg-[#FAF0EE]'
-                  : 'text-[#4E735D] bg-[#EEF3F0]'
+            <div
+              className={`text-3xl font-bold tabular-nums tracking-tight ${
+                actualBalance < 0 ? 'text-[#C46D5E]' : 'text-[#4E735D]'
               }`}
             >
-              Осталось: {formatNumber(remainingTeamPay)}
-            </span>
+              {actualBalance > 0 ? '+' : ''}
+              {formatNumber(actualBalance)}{' '}
+              <span className="text-base font-medium text-[#7A736A]">{currency}</span>
+            </div>
+            {hasCashGap ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#C46D5E] bg-[#FAF0EE] border border-[#C46D5E]/30 px-2.5 py-1 rounded-md tabular-nums whitespace-nowrap">
+                Кассовый разрыв: −{formatNumber(cashGapAmount)}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6B655D] bg-[#F3EFE9] px-2.5 py-1 rounded-md tabular-nums whitespace-nowrap">
+                К оплате сейчас: {formatNumber(totalDueNowExpenses)}
+              </span>
+            )}
           </div>
         </div>
       </div>
